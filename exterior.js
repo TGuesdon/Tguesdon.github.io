@@ -274,6 +274,55 @@ function leafCanvas() {
 /* They sit there from the start; the door's first lurches free them   */
 /* and they tumble out onto the apron.                                 */
 /* ------------------------------------------------------------------ */
+function earthCanvas() {
+  const [c, ctx] = canvas(512);
+  ctx.fillStyle = '#2b2a20';
+  ctx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 60; i++) blotch(ctx, rand(0, 512), rand(0, 512), rand(30, 110), pick(['rgba(58,62,34,0.55)', 'rgba(36,32,24,0.6)', 'rgba(70,66,44,0.4)', 'rgba(22,24,18,0.5)']));
+  speckle(ctx, 512, 512, 9000, ['#3d3a2a', '#1e1d16', '#4a4a30', '#545a34', '#2a2e1c'], [1, 3]);
+  // tufts of dry grass seen from above
+  for (let i = 0; i < 900; i++) {
+    const x = rand(0, 512);
+    const y = rand(0, 512);
+    ctx.strokeStyle = pick(['rgba(92,107,46,0.7)', 'rgba(111,122,58,0.6)', 'rgba(125,122,69,0.6)', 'rgba(74,90,38,0.7)']);
+    ctx.lineWidth = rand(1, 2);
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + rand(-6, 6), y - rand(4, 12));
+    ctx.stroke();
+  }
+  return c;
+}
+
+/** Night sky for the inside of a sphere: equirect gradient with faint stars, horizon matching the fog. */
+function skyCanvas() {
+  const [c, ctx] = canvas(2048, 1024);
+  const g = ctx.createLinearGradient(0, 0, 0, 1024);
+  g.addColorStop(0, '#05070e');
+  g.addColorStop(0.25, '#0b1120');
+  g.addColorStop(0.45, '#1b2538');
+  g.addColorStop(0.5, '#141b28');
+  g.addColorStop(1, '#080a0e');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 2048, 1024);
+  // thin cloud veils near the horizon
+  for (let i = 0; i < 40; i++) {
+    ctx.save();
+    ctx.translate(rand(0, 2048), rand(200, 500));
+    ctx.scale(rand(4, 9), 1);
+    blotch(ctx, 0, 0, rand(18, 40), 'rgba(55,68,92,0.22)');
+    ctx.restore();
+  }
+  for (let i = 0; i < 1400; i++) {
+    const y = Math.pow(Math.random(), 1.4) * 480; // denser towards the zenith
+    const a = rand(0.15, 0.75) * (1 - y / 560);
+    ctx.fillStyle = `rgba(${pick(['220,230,255', '255,240,220', '200,215,255'])},${a})`;
+    const sz = Math.random() < 0.04 ? 2.2 : rand(0.8, 1.5);
+    ctx.fillRect(rand(0, 2048), y, sz, sz);
+  }
+  return c;
+}
+
 class Debris {
   constructor(scene, audio, { halfW, z, count = 12 }) {
     this.audio = audio;
@@ -311,13 +360,16 @@ class Debris {
     }
   }
 
+  /** @returns {boolean} whether any clod moved this frame (its shadow then needs refreshing) */
   update(dt) {
+    let moved = false;
     for (const it of this.items) {
       if (it.state === 'pile' || it.state === 'rest') continue;
       if (it.delay > 0) {
         it.delay -= dt;
         continue;
       }
+      moved = true;
       const p = it.mesh.position;
       if (it.state === 'fly') it.vel.y -= 9.8 * dt;
       p.addScaledVector(it.vel, dt);
@@ -344,6 +396,7 @@ class Debris {
         if (Math.hypot(it.vel.x, it.vel.z) < 0.04) it.state = 'rest';
       }
     }
+    return moved;
   }
 }
 
@@ -528,6 +581,61 @@ export function buildExterior({ scene, renderer, ROOM, DOOR, sprite, audio }) {
   }
   scene.add(grass);
 
+  /* ---- earth mound: the bunker is dug into a hill, which also fills the frame on tall screens ---- */
+  {
+    const front = fz + 0.65; // just behind the outer face of the facade's top band
+    const W = 110;
+    const D = 26;
+    const hillY = (x, d) => {
+      // front lip sits on the facade, then the slope rolls back and up, with lumpy noise
+      const ax = Math.abs(x);
+      const lip = ax < 19 ? 8.95 : THREE.MathUtils.lerp(8.95, 0, Math.min(1, (ax - 19) / 14));
+      const k = Math.min(1, d / 3);
+      const rise = 9 * (1 - Math.exp(-d / 4.5)) + d * 0.25;
+      const noise = Math.sin(x * 0.35 + d * 0.2) * 0.6 + Math.sin(x * 0.9 - d * 0.7) * 0.25 + Math.sin(x * 0.13) * 1.2;
+      return lip + (rise + noise) * k * (ax < 19 ? 1 : 1 - Math.min(1, (ax - 19) / 18) * 0.6);
+    };
+    const g = new THREE.PlaneGeometry(W, D, 110, 40);
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i);
+      const d = p.getY(i) + D / 2; // 0 at the front edge
+      p.setXYZ(i, x, hillY(x, d), front - d);
+    }
+    g.computeVertexNormals();
+    const map = toTexture(earthCanvas(), renderer);
+    map.repeat.set(W / 6, D / 6);
+    const hill = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map, bumpMap: map, bumpScale: 2, roughness: 1, side: THREE.DoubleSide }));
+    hill.receiveShadow = true;
+    scene.add(hill);
+
+    // tall grass and shrubs along the crest of the facade and scattered up the slope
+    const hillGrass = new THREE.InstancedMesh(grassGeo, grassMat, 420);
+    for (let i = 0; i < 420; i++) {
+      const x = rand(-40, 40);
+      const d = Math.random() < 0.35 ? rand(0, 1.2) : rand(0.5, D - 2);
+      v.set(x, hillY(x, d) - 0.05, front - d);
+      e.set(rand(-0.1, 0.1), rand(0, Math.PI), rand(-0.1, 0.1));
+      q.setFromEuler(e);
+      const s = rand(0.9, 2.2);
+      hillGrass.setMatrixAt(i, m4.compose(v, q, sc.set(s, s * rand(0.8, 1.5), s)));
+    }
+    scene.add(hillGrass);
+  }
+
+  /* ---- night sky dome ---- */
+  {
+    const tex = new THREE.CanvasTexture(skyCanvas());
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const sky = new THREE.Mesh(
+      new THREE.SphereGeometry(70, 48, 24),
+      new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false, depthWrite: false, toneMapped: false }),
+    );
+    sky.position.set(0, 0, fz + 10);
+    sky.renderOrder = -1;
+    scene.add(sky);
+  }
+
   /* ---- rusty drums & barrier ---- */
   const drumMat = new THREE.MeshStandardMaterial({ map: toTexture(rustCanvas({ stencil: false }), renderer), color: 0xb05a3a, roughness: 0.8, metalness: 0.5 });
   const drum = (x, y, z, rx, rz) => {
@@ -627,8 +735,13 @@ export function buildExterior({ scene, renderer, ROOM, DOOR, sprite, audio }) {
     pillarW,
     lintelTop: DOOR.height + lintelH,
     lintelFront: outer + lintelD,
+    /** exterior lights are useless once inside: hiding them spares their lighting and shadow cost */
+    setLights(on) {
+      moon.visible = lampLight.visible = skyFill.visible = on;
+    },
+    /** @returns {boolean} whether a shadow caster moved this frame */
     update(dt, t) {
-      debris.update(dt);
+      const moved = debris.update(dt);
       // sodium lamp: mostly on, with nervous flicker bursts and occasional dropouts
       lampTimer -= dt;
       if (lampTimer <= 0) {
@@ -641,6 +754,7 @@ export function buildExterior({ scene, renderer, ROOM, DOOR, sprite, audio }) {
       k *= 0.92 + Math.sin(t * 120) * 0.04;
       lampLight.intensity = 14 * k;
       bulbMat.color.setRGB(1, 0.6, 0.25).multiplyScalar(0.25 + 2.5 * k);
+      return moved;
     },
     resize() {
     },
