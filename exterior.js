@@ -360,13 +360,16 @@ class Debris {
     }
   }
 
+  /** @returns {boolean} whether any clod moved this frame (its shadow then needs refreshing) */
   update(dt) {
+    let moved = false;
     for (const it of this.items) {
       if (it.state === 'pile' || it.state === 'rest') continue;
       if (it.delay > 0) {
         it.delay -= dt;
         continue;
       }
+      moved = true;
       const p = it.mesh.position;
       if (it.state === 'fly') it.vel.y -= 9.8 * dt;
       p.addScaledVector(it.vel, dt);
@@ -393,6 +396,7 @@ class Debris {
         if (Math.hypot(it.vel.x, it.vel.z) < 0.04) it.state = 'rest';
       }
     }
+    return moved;
   }
 }
 
@@ -731,8 +735,13 @@ export function buildExterior({ scene, renderer, ROOM, DOOR, sprite, audio }) {
     pillarW,
     lintelTop: DOOR.height + lintelH,
     lintelFront: outer + lintelD,
+    /** exterior lights are useless once inside: hiding them spares their lighting and shadow cost */
+    setLights(on) {
+      moon.visible = lampLight.visible = skyFill.visible = on;
+    },
+    /** @returns {boolean} whether a shadow caster moved this frame */
     update(dt, t) {
-      debris.update(dt);
+      const moved = debris.update(dt);
       // sodium lamp: mostly on, with nervous flicker bursts and occasional dropouts
       lampTimer -= dt;
       if (lampTimer <= 0) {
@@ -745,6 +754,7 @@ export function buildExterior({ scene, renderer, ROOM, DOOR, sprite, audio }) {
       k *= 0.92 + Math.sin(t * 120) * 0.04;
       lampLight.intensity = 14 * k;
       bulbMat.color.setRGB(1, 0.6, 0.25).multiplyScalar(0.25 + 2.5 * k);
+      return moved;
     },
     resize() {
     },

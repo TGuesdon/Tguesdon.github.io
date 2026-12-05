@@ -34,13 +34,19 @@ let mobile = MOBILE();
 /* ------------------------------------------------------------------ */
 const canvas = document.getElementById('gl');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+// phones: 1.5 is visually close to 2 but shades ~45% fewer pixels (bloom included)
+renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.5 : 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.localClippingEnabled = true;
+// The scene is almost static: shadow maps (one cube map + four spots, i.e. ~10 extra scene passes)
+// are only re-rendered on the frames where a shadow caster actually moves.
+renderer.shadowMap.autoUpdate = false;
+renderer.shadowMap.needsUpdate = true;
+const refreshShadows = () => (renderer.shadowMap.needsUpdate = true);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x06080b);
@@ -889,6 +895,7 @@ let pending = 1;
 function assetLoaded() {
   if (--pending > 0) return;
   document.getElementById('loader').classList.add('done');
+  warmShaders();
   if (params.has('skip')) return finishIntro();
   state = 'intro';
   introUI.classList.add('visible');
@@ -968,7 +975,8 @@ function doorShown() {
   return cs.joltFrom + (cs.doorLevel - cs.joltFrom) * e;
 }
 const camDir = new THREE.Vector3();
-if (params.has('debug')) window.__debug = { crankState, door, ext };
+let castersSnap = '';
+if (params.has('debug')) window.__debug = { crankState, door, ext, renderer, scene, composer };
 
 function updateCrank(dt, t) {
   if (state !== 'intro') return;
@@ -998,7 +1006,12 @@ function updateCrank(dt, t) {
   door.rotation.z = cs.tilt;
   door.position.y = shown * (DOOR.height + 0.2) + Math.abs(Math.sin(cs.tilt)) * DOOR.halfW;
   door.position.x = Math.sin(t * 70) * 0.03 * cs.shake;
-  cs.shake *= Math.exp(-dt * 5);
+  cs.shake = cs.shake < 0.002 ? 0 : cs.shake * Math.exp(-dt * 5);
+  const snap = `${door.position.x},${door.position.y},${door.rotation.z},${crankPivot.rotation.z}`;
+  if (snap !== castersSnap) {
+    castersSnap = snap;
+    refreshShadows();
+  }
   setInteriorPower(shown * 0.22);
 
   // camera: a slight zoom-in at each lurch that stays (no recoil)
@@ -1045,8 +1058,12 @@ async function enterBase() {
     onUpdate: (t) => {
       door.position.y = y0 + t * 0.3;
       door.rotation.z = r0 * (1 - t);
+      refreshShadows();
     },
-  }).then(() => (door.visible = false));
+  }).then(() => {
+    door.visible = false;
+    refreshShadows();
+  });
   tween({
     duration: 1.6, easing: ease.linear,
     onUpdate: (_, p) => {
@@ -1097,7 +1114,29 @@ async function powerOn() {
     },
   });
   holoUniforms.uPower.value = 1;
+  setExteriorLights(false);
   state = 'ready';
+}
+
+function setExteriorLights(on) {
+  ext.setLights(on);
+  beaconLight.visible = on;
+  refreshShadows();
+}
+// Build every shader up front, so nothing compiles mid-animation: the interior materials (first seen
+// while walking in) and the variants without exterior lights (the light count is part of the shader).
+// Compiled in the composer's target, whose output settings are part of the shader key too.
+function warmShaders() {
+  const prev = renderer.getRenderTarget();
+  renderer.setRenderTarget(composer.readBuffer);
+  for (const on of [true, false]) {
+    ext.setLights(on);
+    beaconLight.visible = on;
+    renderer.compileAsync(scene, camera).catch(() => {});
+  }
+  ext.setLights(true);
+  beaconLight.visible = true;
+  renderer.setRenderTarget(prev);
 }
 
 function finishIntro() {
@@ -1116,6 +1155,7 @@ function finishIntro() {
   screenEl.querySelector('.status').textContent = 'ACTIVE';
   holoUniforms.uPower.value = 1;
   holoLight.intensity = 5;
+  setExteriorLights(false);
   state = 'ready';
   audio.setRumble(0);
   audio.stopWind(1);
@@ -1277,7 +1317,7 @@ function loop(now) {
   // tank light shimmer
   tankLight.intensity = tankLight.userData.base * (1 + Math.sin(t * 13) * 0.04 + Math.sin(t * 2.1) * 0.06);
 
-  ext.update(dt, t);
+  if (ext.update(dt, t)) refreshShadows();
   updateCrank(dt, t);
 
   // subtle mouse parallax once inside
