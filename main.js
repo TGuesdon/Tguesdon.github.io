@@ -40,6 +40,7 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.localClippingEnabled = true;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x06080b);
@@ -413,6 +414,13 @@ scene.add(door);
   }
   // handle bar
   box(1.2, 0.06, 0.08, mats.chrome, 0, 0.75, DOOR.z + 0.1, door);
+  // the door rolls up into the ceiling: hide whatever rises above it, so it never pokes out over the facade
+  const ceiling = [new THREE.Plane(new THREE.Vector3(0, -1, 0), ROOM.height)];
+  door.traverse((o) => {
+    if (!o.isMesh) return;
+    o.material = o.material.clone();
+    o.material.clippingPlanes = ceiling;
+  });
 }
 
 const crank = new THREE.Group();
