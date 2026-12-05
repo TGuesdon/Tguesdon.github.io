@@ -1,6 +1,6 @@
 // Contenu textuel des projets, repris de l'ancienne version Angular.
 // Les chemins d'images sont relatifs à ASSETS (le dossier assets/ à la racine du repo).
-export const ASSETS = '../assets/';
+export const ASSETS = 'assets/';
 
 const img = (src, caption) =>
   `<figure class="solo"><img src="${ASSETS}${src}" alt="${caption}" loading="lazy"><figcaption>${caption}</figcaption></figure>`;
